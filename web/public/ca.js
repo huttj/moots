@@ -50,8 +50,17 @@
   async function accounts() {
     try { const c = JSON.parse(localStorage.getItem('moots_ca_accounts') || 'null'); if (c && Date.now() - c.t < 3600e3) return c.list; } catch (_) {}
     const list = await ca('/account?select=account_id,username,account_display_name,num_tweets&order=num_tweets.desc&limit=1000');
-    try { localStorage.setItem('moots_ca_accounts', JSON.stringify({ t: Date.now(), list })); } catch (_) {}
-    return list;
+    // a few rows have num_tweets = null though they hold real archives (nadiainthought: 9.7k) — count those directly
+    await Promise.all(list.filter(a => !(+a.num_tweets > 0)).map(async a => {
+      try {
+        const r = await fetch(`${API}/tweets?select=tweet_id&account_id=eq.${a.account_id}&limit=1`, { method: 'HEAD', headers: { ...HEAD, Prefer: 'count=exact' } });
+        const n = +(r.headers.get('content-range') || '').split('/')[1];
+        if (n > 0) a.num_tweets = n;
+      } catch (_) {}
+    }));
+    const kept = list.filter(a => +a.num_tweets > 0).sort((x, y) => +y.num_tweets - +x.num_tweets);   // truly empty archives stay out of the picker
+    try { localStorage.setItem('moots_ca_accounts', JSON.stringify({ t: Date.now(), list: kept })); } catch (_) {}
+    return kept;
   }
   let LIST = [], picked = null, acIdx = 0, matches = [];
   const byName = u => LIST.find(a => a.username.toLowerCase() === String(u).toLowerCase());
